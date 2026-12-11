@@ -1,0 +1,41 @@
+# 기본적으로 모든 파일/폴더를 Git에서 제외 (Allowlist 방식)
+*
+
+# 저장소 규칙 및 설정 파일 허용
+!.gitignore
+!AGENTS.md
+
+# 스킬 디렉토리 허용
+!AutoYoutube/
+!AutoYoutube/**
+!VideoCut/
+!VideoCut/**
+
+# 스킬 산출물 폴더는 명시적으로 제외 (프로젝트 HOME/build 및 하위 build/output 폴더 일체)
+/build/
+**/build/
+**/output/
+**/outputs/
+
+# 스킬 디렉토리 내부에 실수로 생성된 미디어/자막 산출물도 커밋 방지
+**/*.mp4
+**/*.mov
+**/*.mkv
+**/*.avi
+**/*.webm
+**/*.mp3
+**/*.wav
+**/*.m4a
+**/*.srt
+**/*.ass
+**/*.vtt
+
+# 스킬 디렉토리 내부의 캐시/임시/민감 파일 제외
+**/__pycache__/
+**/*.py[cod]
+**/.env
+**/.env.*
+**/.DS_Store
+**/Thumbs.db
+**/*.tmp
+**/*.log
