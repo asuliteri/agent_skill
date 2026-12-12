@@ -4,26 +4,33 @@ description: >-
   특정 직업·창업·자영업·커리어의 현실(예: 편의점 창업, 치킨집, 카페 사장, 배달 라이더, 공인중개사, 택시기사 등)을
   실제 통계·법령·사례 기반으로 조사하여, 16:9 가로형 2D 웹툰/애니메이션풍 일러스트(캐릭터 일관성 유지),
   차분한 다큐 톤 한국어 TTS 내레이션, 하단 자막, 챕터 타이틀 카드, 부드러운 디졸브 전환,
-  저작권 없는 잔잔한 피아노 BGM을 결합한 YouTube 롱폼 스토리텔링 영상(1920x1080)과
-  고클릭률 가로형 썸네일(1920x1080), 유튜브 설명란 챕터 타임라인·출처 문구를 자동 제작합니다.
+  저작권 없는 잔잔한 피아노 BGM을 결합한 **10분 초과(최소 601초 이상)** YouTube 롱폼 스토리텔링 영상(1920x1080)과
+  **실사 이미지 기반 고클릭률 가로형 썸네일(1920x1080)**, 유튜브 설명란 챕터 타임라인·출처 문구를 자동 제작합니다.
   사용자가 "/직업 <직업 또는 창업 주제>" 또는 특정 직업·창업 현실 스토리텔링 다큐 영상 제작을 요청할 때 사용하세요.
 ---
 
 # 직업·창업 현실 스토리텔링 다큐 YouTube 자동 제작 스킬 (`/직업`)
 
-사용자가 요청한 **특정 직업·창업·자영업의 현실**을 실제 통계·법령·사례로 조사한 뒤, 가상의 인물 서사로 재구성하여 **16:9 가로형(1920x1080) 2D 일러스트 스토리텔링 다큐 영상(`.mp4`)**, **고클릭률 가로형 썸네일(`_thumbnail.jpg`)**, **유튜브 CC용 자막(`.srt`)**, 그리고 **자동 계산된 챕터 타임라인·출처/면책 문구(`_youtube_meta.txt`)**를 자동 제작하는 워크플로우입니다.
+사용자가 요청한 **특정 직업·창업·자영업의 현실**을 실제 통계·법령·사례로 조사한 뒤, 가상의 인물 서사로 재구성하여 **반드시 10분을 초과하는(601초 이상, 권장 10분 30초~15분) 16:9 가로형(1920x1080) 2D 일러스트 스토리텔링 다큐 영상(`.mp4`)**, **고클릭률 가로형 썸네일(`_thumbnail.jpg`)**, **유튜브 CC용 자막(`.srt`)**, 그리고 **자동 계산된 챕터 타임라인·출처/면책 문구(`_youtube_meta.txt`)**를 자동 제작하는 워크플로우입니다.
 
 ---
 
 ## 사전 요구사항
-- Python 3.10+, `ffmpeg` (`libass`, `xfade`, `h264_nvenc` 지원), `ffprobe`
-- 기본 로컬 GPU/CPU 패키지: `torch`(CUDA 빌드), `qwen-tts`, `soundfile`, `supertonic`, `opencv-python`, `pillow`, `numpy`
-  - GTX 1070 등 Pascal(`sm_61`) GPU 기준: `python -m pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124`
-  - TTS 및 영상 패키지: `python -m pip install -q qwen-tts soundfile supertonic opencv-python pillow numpy`
-- **선택 클라우드 TTS**:
-  - `gemini`: 환경변수 `GEMINI_API_KEY` (Google AI Studio 무료 티어 가능)
-  - `elevenlabs`: 환경변수 `ELEVENLABS_API_KEY`
-- 한글 폰트: `C:\Windows\Fonts\malgunbd.ttf` / `malgun.ttf`
+- Python 3.10+, `ffmpeg` (`libass`, `xfade` 지원; NVIDIA GPU는 `h264_nvenc`, macOS는 `h264_videotoolbox` 또는 `libx264`), `ffprobe`
+- 기본 패키지: `supertonic`, `soundfile`, `opencv-python-headless`(또는 `opencv-python`), `pillow`, `numpy`
+- **권장 TTS 엔진별 패키지**:
+  - `supertonic` (**기본 권장 — macOS/Windows/CPU 무료 로컬 한국어 TTS**): `supertonic`, `soundfile`
+  - `qwen3_tts` (NVIDIA CUDA GPU 보유 시 선택): `torch`(CUDA 빌드), `qwen-tts`, `soundfile`
+  - `edge_tts` (네트워크 연결 고속 대안): `edge-tts`
+  - `gemini` / `elevenlabs` (선택 클라우드 TTS): `GEMINI_API_KEY` 또는 `ELEVENLABS_API_KEY`
+- **macOS 무컴파일 빠른 환경 구성 팁 (Git 제외 `../build/` 내부 관리)**:
+  - `../build/.tools/bin`에 정적 `ffmpeg`/`ffprobe` 및 `uv` 배치, `../build/.venv`에 Python 3.11 가상환경 생성 후 `uv pip install supertonic opencv-python-headless pillow numpy`
+- 한글 폰트 (OS 자동 감지):
+  - macOS: `/System/Library/Fonts/AppleSDGothicNeo.ttc` (`Apple SD Gothic Neo`, Bold=`index=6`, Medium=`index=2`)
+  - Windows: `C:\Windows\Fonts\malgunbd.ttf` / `malgun.ttf` (`Malgun Gothic`)
+  - Linux: `Noto Sans CJK KR` / `NanumGothic`
+- **산출물 저장 경로 규칙 (필수)**:
+  - 모든 중간 작업물(`work_dir`), 설정 JSON, 최종 영상(`.mp4`), 썸네일, 자막, 메타데이터는 반드시 저장소 루트의 `../build/AutoYoutube/직업/<작업명>/` 하위에 생성합니다 (`AutoYoutube/` 내부에 산출물 생성 금지).
 
 ---
 
@@ -43,27 +50,38 @@ description: >-
 - **인물 작명 규칙 (필수)**:
   - `철수`, `영희`, `민수`, `지영`, `홍길동` 같은 인위적·교과서적 이름은 **절대 금지**합니다.
   - 주인공의 연령대(예: 50~60대, 30~40대)에 실제로 흔하고 자연스러운 한국인 성+이름을 부여합니다 (예: 50~60대 부부 → `김정만·박미경`, `이성호·최은숙`, `정현철·강선희`, `최병호·김혜숙` 등).
-- **분량 모드 선택 (기본값: 10분 이상 롱폼 필수)**
-  - **기본 표준 롱폼 (10~15분, 기본값 — 최소 10분 이상)**: 프롤로그 + 5장 + 에필로그, 일러스트 28~38장, 대본 약 120~170문장 (씬당 4~6문장, 20~28초)
-  - **풀 다큐 (15~20분)**: 프롤로그 + 6장 + 에필로그, 일러스트 40~55장, 대본 약 180~230문장
-  - **단편/샘플 (3~5분)**: 사용자가 명시적으로 "짧게/샘플로" 요청한 경우에만 사용
+- **영상 길이 필수 규정 (반드시 10분 초과 / 601초 이상)**
+  - **모든 완성 영상은 반드시 10분을 넘어야 합니다 (`total_duration > 600.0`초, 기본 하한 `min_duration_sec: 601.0`, 권장 12~20분).**
+  - `make_job_story.py`는 TTS 생성 직후와 최종 렌더링 완료 후 총 러닝타임을 자동 검사하며, **600초 이하(10분 이하)이면 영상 렌더링을 자동 중단(오류 종료)**합니다.
+  - **표준 롱폼 (12~16분, 권장 기본값)**: `supertonic`(`speed: 1.03`) 기준 프롤로그 + 5장 + 에필로그, 20~26씬, 대본 약 95~125문장 (씬당 4~5문장)
+  - **풀 다큐 (17~22분)**: `supertonic`(`speed: 1.03`) 기준 프롤로그 + 5~6장 + 에필로그, 28~34씬, 대본 약 140~170문장 (씬당 4~6문장)
+  - 대본 분량이 부족해 10분(600초)에 미달하면 속도를 억지로 늦추지 말고, 실제 통계·현장 에피소드·법령 해설·손익 시뮬레이션 씬을 보강해 자연스럽게 10분을 초과하도록 구성합니다.
 - **금액·숫자 계산 화면 시각화 필수 (`calc_overlay`)**:
   - 초기 투자비 합산, 월매출→순수익 손익계산, 고정비·폐기율·리뉴얼 누적 비용 등 **금액이나 비율을 계산·설명하는 구간에는 반드시 `"calc_overlay"`를 넣어 화면 위에서 항목별로 순차 공개**하며 설명합니다.
   - 최소 2~3개 이상의 핵심 씬에 계산 보드(예: `초기 창업비용 계산서`, `월 손익계산서`, `연간/5년 누적 비용`)를 배치해 시청자가 숫자를 눈으로 직관적으로 따라올 수 있게 합니다.
   - 계산 보드는 화면 우측(또는 중앙 상단) 반투명 다크 카드에 렌더링되며, 하단 자막 영역과 절대 겹치지 않도록 자동 배치됩니다.
-- **스토리 구성 원칙:**
+- **스토리 구성 원칙 (톤 & 엔딩 밸런스 필수):**
   - **프롤로그 (후킹)**: 통념과 현실의 괴리를 보여주는 결정적 장면/숫자로 시작 (예: *"치킨집보다 낫다더니… 1년 뒤 손에 쥔 통장 잔고는…"*)
-  - **본문 챕터 (1장~N장)**: 시간 흐름(준비 → 오픈/첫 달 → 위기/성수기·비수기 → 현실 자각/결정)에 따라 실제 통계·손익·법령을 인물 에피소드와 자연스럽게 결합
-  - **에필로그**: 1년의 결론, 현실적 조언, 여운 있는 마무리
+  - **본문 챕터 전반~중반 (1장~N-1장)**: 시간 흐름(준비·투자 → 오픈/초기 현실 → 손익의 민낯 → 현장의 고충·위기)에 따라 실제 통계·손익·법령을 인물 에피소드와 자연스럽게 결합
+  - **후반부 전환점 (마지막 본문 챕터 — 현실적인 생존 전략과 약간의 희망)**:
+    - 무조건 폐업·파산·절망으로 끝내는 공포/비극 엔딩은 피하고, 반대로 비현실적인 ‘대박·역전 신화’도 지양합니다.
+    - **기준 톤 (프랜차이즈 빵집 편 수준)**: 위기의 바닥에서 환상을 내려놓은 주인공이 **현실적이고 구체적인 개선·생존 전략**(예: 데이터 기반 원가·폐기율 절감, 동선·공과금 효율화, 단골 확보, 법령·계약 권리 숙지 등)을 실행해 **완만하지만 의미 있는 회복**(예: 순수익·워라밸의 점진적 개선)을 이뤄내는 흐름으로 정리합니다.
+  - **에필로그 (절제된 희망 + 실전 체크리스트 + 따뜻한 응원)**:
+    - 대출·고된 일상 같은 현실의 무게는 그대로 인정하되, *“이제는 어떻게 버티고 지켜야 할지 조금은 알 것 같다”*는 **단단한 현실 감각과 약간의 희망**을 담아냅니다.
+    - 이어서 해당 직업·창업을 고민하는 시청자를 위한 **핵심 체크리스트(3~4가지)**를 정리하고, 현장에서 땀 흘리는 사람들을 담담하고 따뜻하게 응원하는 여운으로 마무리합니다.
 - **대본·자막 작성 규칙:**
-  - 각 씬(`scene`)은 **일러스트 1장 + 3~6개 내레이션/대사 라인(약 10~25초)**으로 구성합니다.
+  - 각 씬(`scene`)은 **일러스트 1장 + 4~6개 내레이션/대사 라인**으로 구성합니다.
   - **자막과 음성 스크립트는 반드시 100% 완전히 동일**하게 작성합니다 (`"text"` 단일 필드 사용, `"exact_subtitle_sync": true` 기본 활성화). 요약 자막이나 별도 발음용 텍스트로 분리하지 않습니다.
-  - **자연스러운 호흡을 위한 문장부호**: 모든 문장 끝에 마침표(`.`), 물음표(`?`), 말줄임표(`…`)를 정확히 넣고, 숨 쉬는 구간에는 쉼표(`,`)를 배치해 TTS가 평탄하게 읽지 않고 자연스럽게 억양을 맺도록 합니다.
-  - **화자별 톤 분리 (전 화자 Qwen3-TTS 통일 · 음성 변조 금지 · 대사별 감정 연기 필수)**:
-    - **인공적인 피치 변조(`asetrate`)나 강제 배속(`atempo`)은 절대 사용하지 않습니다** (`speed: 1.0`, `pitch_semitones: 0.0`, 원음 그대로 출력).
-    - `narrator` (남자 성우 내레이션): **차분하고 신뢰감 있는 한국어 다큐멘터리 남자 성우 톤**, 보통 속도 (`qwen3_tts`, `speaker: "ryan"`, `speed: 1.0`, `pitch_semitones: 0.0`).
-    - `man` (남자 주인공 대사): `qwen3_tts` (`speaker: "uncle_fu"`, `speed: 1.0`, `pitch_semitones: 0.0`). **모든 대사 라인마다 상황에 맞는 감정 연기 지시(`"instruct"`)를 반드시 개별 작성**합니다 (예: 허탈함·한숨, 다짐, 자조·지침 등).
-    - `woman` (여자 주인공 대사): `qwen3_tts` (`speaker: "sohee"`, `speed: 1.0`, `pitch_semitones: 0.0`). **모든 대사 라인마다 상황에 맞는 감정 연기 지시(`"instruct"`)를 반드시 개별 작성**합니다 (예: 기대·설렘, 기쁨·흥분, 안타까움, 따뜻한 위로·결의, 안도의 미소 등).
+  - **숫자·자막 가독성 규칙**: 금액·비율·시간은 시청자가 한눈에 읽을 수 있도록 아라비아 숫자(`5,800만 원`, `4억 2,000만 원`, `56%`, `3.2%`, `새벽 5시 30분`)로 표기하며, 한 문장은 2줄 자막에 깔끔하게 들어가도록 35~60자 내외로 작성합니다.
+  - **자연스러운 호흡을 위한 문장부호**: 모든 문장 끝에 마침표(`.`), 물음표(`?`), 느낌표(`!`), 말줄임표(`…`)를 정확히 넣고, 숨 쉬는 구간에는 쉼표(`,`)를 배치해 TTS가 평탄하게 읽지 않고 자연스럽게 억양을 맺도록 합니다.
+  - **화자별 성우 톤 및 감정 연기 규칙 (기본: `supertonic`)**:
+    - `narrator` (남자 성우 내레이션): **차분하고 신뢰감 있는 다큐멘터리 성우 톤** 고정 (`voice: "M5"`, `speed: 1.03`, `pitch_semitones: -0.4`, `total_steps: 10`).
+    - `man` (남자 주인공 대사, 기본 `voice: "M2"`, `total_steps: 12`) · `woman` (여자 주인공 대사, 기본 `voice: "F1"`, `total_steps: 12`): **모든 대사 라인마다 장면의 감정에 맞춰 `speed`, `pitch_semitones`, `pause`를 개별 조정**합니다.
+      - **기대·설렘·기쁨·환호**: `speed: 1.13 ~ 1.16`, `pitch_semitones: +0.3 ~ +0.6`, `pause: 0.60`
+      - **충격·당황·다급함·항의**: `speed: 1.11 ~ 1.16`, `pitch_semitones: +0.2 ~ +0.5`, `pause: 0.60 ~ 0.65`
+      - **허탈·한숨·지침·안타까움·위로**: `speed: 0.94 ~ 0.99`, `pitch_semitones: -0.5 ~ -0.9`, `pause: 0.65 ~ 0.75`
+      - **깨달음·단호함·결의·담담한 회상**: `speed: 0.99 ~ 1.05`, `pitch_semitones: -0.2 ~ -0.5`, `pause: 0.65 ~ 0.70`
+    - *(선택: CUDA GPU에서 `qwen3_tts` 사용 시에는 `speed: 1.0`, `pitch_semitones: 0.0`을 유지하고 각 대사 라인에 자연어 `"instruct"` 연기 지시를 개별 작성합니다.)*
 
 ### 3단계: 캐릭터 일관성 유지 16:9 2D 일러스트 생성
 `image-generator` 서브에이전트를 사용하여 통일된 화풍의 16:9 일러스트를 생성합니다.
@@ -72,85 +90,115 @@ description: >-
   - **16:9 가로 와이드 구도**
   - **이미지 내 텍스트, 간판 글자, 말풍선, 자막, 워터마크 절대 금지** (간판은 아이콘/심볼 위주로 묘사)
 - **캐릭터 일관성 유지 전략:**
-  - 먼저 주인공의 고정 외형(연령대, 헤어스타일, 안경, 의상, 체형)을 영어/한글로 고정한 **캐릭터 묘사 블록**을 정의하고, 필요 시 기준 캐릭터 시트(`character_sheet.png`)를 먼저 생성합니다.
-  - 모든 씬 프롬프트에 동일한 캐릭터 외형 묘사와 화풍 앵커를 일관되게 포함합니다.
+  - 먼저 주인공의 고정 외형(연령대, 헤어스타일, 안경, 의상, 체형)을 영어/한글로 고정한 **캐릭터 묘사 블록**을 정의하고, 모든 씬 프롬프트에 동일한 캐릭터 외형 묘사와 화풍 앵커를 일관되게 포함합니다.
+  - `calc_overlay`가 들어가는 씬은 인물을 좌측에 배치하고 우측 절반을 어둡고 단정하게 비워 계산 보드 가독성을 확보합니다.
   - 생성된 이미지는 `read_file`로 검수하여 텍스트 깨짐, 어색한 손/얼굴, 화풍 이탈이 있는 컷만 재생성합니다.
+  - **이미지 생성 한도(Quota) 도달 시 대응**: 충분한 마스터 일러스트(예: 12~15장 이상)를 확보한 상태에서 생성 한도에 도달한 경우, 실사 사진을 섞어 화풍을 깨뜨리지 말고 마스터 일러스트 기반 **시네마틱 컷(인물 클로즈업·디테일 크롭·좌우 리프레이밍·시간대별 색보정·우측 계산 보드 암부 그라데이션)**으로 나머지 씬을 구성해 화풍·캐릭터 일관성과 인접 씬 시각 다양성을 유지합니다.
+
+### 3-2단계: 실사 기반 고클릭률 썸네일 기획 및 이미지 확보 (필수)
+본편 영상은 2D 일러스트를 사용하지만, **유튜브 썸네일(`thumbnail.image`)은 반드시 실사 이미지(실제 사진)**를 사용합니다.
+- **실사 이미지 확보 및 법적 안전 원칙 (진짜 매장·현장 사진 필수 / 브랜드명 절대 금지)**:
+  - 2D 일러스트(`scene_01.png` 등)를 썸네일에 그대로 재사용하지 않습니다.
+  - **법적 분쟁 원천 차단 (필수)**:
+    - 반드시 **상업적 이용이 허용된 저작권 안전 이미지**(Wikimedia Commons `CC0` / `Public domain` / `CC BY` / `CC BY-SA`, 또는 저작권 프리 실사·자체 생성 극사실주의 실사)만 사용합니다.
+    - `CC BY`·`CC BY-SA` 사진 사용 시 유튜브 설명란(`_youtube_meta.txt` 및 `config.json`의 `sources`)에 **저작자·라이선스·출처를 반드시 표기**합니다.
+    - **실존 브랜드명·상호·로고 절대 노출 금지**: 간판, 포장지, 유산지, 트레이, 컵, 유니폼, 가격표 등에 **특정 실존 브랜드명이나 로고가 단 하나라도 노출되어서는 안 됩니다.**
+    - **브랜드명 CG 제거 필수**: 실사 사진에 실존 브랜드명·로고가 작은 글씨라도 포함되어 있다면, 썸네일 합성 전에 **반드시 CG 리터칭/인페인팅(`cv2.inpaint`, 이미지 편집 등)으로 모든 브랜드명과 로고를 흔적 없이 지운 뒤** `read_file`로 확대 검수해 잔여 글자가 없는지 확인합니다.
+  - **매장·현장 인지성 필수**: 음식·제품·소품만 어둡게 클로즈업한 추상적 스톡 사진(예: 빵 몇 덩이 단독 클로즈업, 커피잔 단독 컷 등)은 **금지**합니다. 시청자가 0.5초 만에 **"실제 빵집/편의점/해당 업종 매장"**임을 직관적으로 알아볼 수 있는 **밝고 현실감 있는 실제 매장 내부(진열대·쇼케이스·카운터 전경), 매장 외관, 또는 실제 현장 작업 실사 사진**을 반드시 사용합니다.
+  - 한국 시청자에게 친숙한 **현대식·한국형/아시아형 매장 풍경**을 최우선으로 고릅니다.
+  - **1순위**: Wikimedia Commons(`Public domain`, `CC0`, `CC BY`, `CC BY-SA`) 등에서 저작권 안전한 고해상도 실제 매장/현장 사진(가로 16:9 비율 우선)을 다운로드해 `<work_dir>/images/thumbnail_real.jpg`로 저장하고, 브랜드명이 있으면 CG로 완전히 지운 뒤 `read_file`로 검수합니다.
+  - **2순위**: 적합한 저작권 프리 실제 매장 사진이 없을 경우 `image-generator`로 **극사실주의(Photorealistic DSLR) 16:9 실제 한국 매장/현장 사진**(텍스트·브랜드 로고·워터마크 없음)을 별도 생성합니다.
+  - 좌측에 큰 헤드라인이 올라가므로, 핵심 매장 진열대·피사체가 우측에 잘 보이도록 구도를 맞춥니다.
+- **궁금증 유발 카피 작성 공식 (필수)**:
+  - 핵심 문구는 반드시 **`"<직업/업종>을 <얼마> 써서 1년 동안 운영해 봤더니…"`** 형태(또는 동일한 의미의 강렬한 호기심 유발 미완결 문구)로 작성해 시청자가 결과를 확인하지 않고는 못 배기게 만듭니다.
+  - 권장 슬롯 구성:
+    - `badge`: 업종·현실 핵심 태그 (예: `프랜차이즈 빵집 1년 현실`)
+    - `headline_top`: 투자금과 업종 제시 (예: `4억 2천 써서 프랜차이즈 빵집`)
+    - `headline_bottom`: 궁금증 폭발 미완결 훅 (예: `1년 동안 운영해 봤더니…`)
+    - `sub_text`: 매출 대비 반전 암시 (예: `월매출 5,800만 원, 통장에 남은 진짜 돈은?`)
 
 ### 4단계: JSON 설정 파일 작성 및 영상 렌더링
 아래 형식의 JSON 설정 파일(예: `job_<topic>_config.json`)을 작성한 뒤 [make_job_story.py](./scripts/make_job_story.py)를 실행합니다.
 
 ```json
 {
-  "title": "\"치킨집보다 낫다더니\" 60대 부부가 편의점 1년 해보니, 편의점 창업 현실",
+  "title": "\"월매출 5,800만 원인데 왜 마이너스일까?\" 50대 부부의 프랜차이즈 빵집 1년 결산",
+  "description_intro": "국내 대형 프랜차이즈 빵집의 월평균 매출은 약 5,800만 원입니다.\n보증금과 설비까지 4억 2천만 원을 투자해 1년 동안 빵집을 운영해 본 56세 정태수·53세 윤미정 부부의 통장에 남은 진짜 돈은 얼마였을까요?",
   "channel_watermark": "",
-  "tts_engine": "qwen3_tts",
-  "qwen3_model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
-  "qwen3_batch_size": 3,
+  "tts_engine": "supertonic",
+  "voice": "M5",
+  "speed": 1.03,
+  "pitch_semitones": -0.4,
+  "total_steps": 10,
   "exact_subtitle_sync": true,
-  "narrator_style_prompt": "한국어 다큐멘터리 전문 남자 성우처럼 차분하고 신뢰감 있게 보통 속도로 자연스럽게 읽어주세요.",
+  "min_duration_sec": 601.0,
   "speaker_voices": {
     "narrator": {
-      "engine": "qwen3_tts",
-      "speaker": "ryan",
-      "instruct": "한국어 다큐멘터리 전문 남자 성우처럼 차분하고 신뢰감 있게 보통 속도로 자연스럽게 읽어주세요.",
-      "speed": 1.0,
-      "pitch_semitones": 0.0
+      "voice": "M5",
+      "speed": 1.03,
+      "pitch_semitones": -0.4,
+      "total_steps": 10
     },
     "man": {
-      "engine": "qwen3_tts",
-      "speaker": "uncle_fu",
-      "instruct": "50대 한국인 남성이 감정을 담아 진솔하게 말하듯 보통 속도로 자연스럽게 읽어주세요.",
-      "speed": 1.0,
-      "pitch_semitones": 0.0
+      "voice": "M2",
+      "speed": 1.06,
+      "pitch_semitones": -0.3,
+      "total_steps": 12
     },
     "woman": {
-      "engine": "qwen3_tts",
-      "speaker": "sohee",
-      "instruct": "50대 한국인 여성이 감정을 담아 진솔하게 대화하듯 보통 속도로 자연스럽게 읽어주세요.",
-      "speed": 1.0,
-      "pitch_semitones": 0.0
+      "voice": "F1",
+      "speed": 1.08,
+      "pitch_semitones": -0.1,
+      "total_steps": 12
     }
   },
   "bgm_mode": "calm_piano",
-  "bgm_volume": 0.13,
+  "bgm_volume": 0.12,
   "xfade_duration": 0.6,
-  "output_video": "c:\\Git\\AutoYoutube\\job_convenience_story.mp4",
-  "work_dir": "c:\\Git\\AutoYoutube\\assets\\job_convenience",
+  "output_video": "../build/AutoYoutube/직업/franchise_bakery/job_franchise_bakery_story.mp4",
+  "work_dir": "../build/AutoYoutube/직업/franchise_bakery/work",
   "thumbnail": {
-    "image": "c:\\Git\\AutoYoutube\\assets\\job_convenience\\scene_01.png",
-    "badge": "편의점 창업 1년 현실",
-    "headline_top": "\"치킨집보다 낫다더니\"",
-    "headline_bottom": "60대 부부의 1년 결산",
-    "sub_text": "매출표 뒤에 숨겨진 진짜 순수익"
+    "image": "../build/AutoYoutube/직업/franchise_bakery/work/images/thumbnail_real.jpg",
+    "badge": "프랜차이즈 빵집 1년 현실",
+    "headline_top": "4억 2천 써서 프랜차이즈 빵집",
+    "headline_bottom": "1년 동안 운영해 봤더니…",
+    "sub_text": "월매출 5,800만 원, 통장에 남은 진짜 돈은?"
   },
   "sources": [
-    "공정거래위원회 가맹사업거래 정보공개서 및 실태조사 (2025~2026)",
-    "가맹사업거래의 공정화에 관한 법률 (심야영업 단축 관련 조항)"
+    "공정거래위원회 가맹사업거래 정보공개서 (대형 베이커리 평균 창업비용·연매출·원부자재 비중)",
+    "가맹사업거래의 공정화에 관한 법률 제12조의2 (점포환경개선 비용 분담 규정)"
   ],
   "disclaimer": "※ 본 영상은 실제 공개 통계·법령·사례를 바탕으로 가상의 인물을 설정해 재구성한 스토리텔링 다큐멘터리입니다.",
   "chapters": [
     {
       "id": "ch0",
       "chapter_label": "프롤로그",
-      "chapter_title": "퇴직금 1억 원과 편의점 계약서",
+      "chapter_title": "고소한 빵 냄새 뒤에 숨겨진 4억 원의 청구서",
       "show_card": false,
       "scenes": [
         {
           "id": "s01",
-          "image": "c:\\Git\\AutoYoutube\\assets\\job_convenience\\scene_01.png",
+          "image": "../build/AutoYoutube/직업/franchise_bakery/work/images/scene_01.png",
           "motion": "zoom_in",
           "lines": [
             {
               "speaker": "narrator",
-              "tts": "삼십 년간 운영하던 인쇄소를 접은 육십 대 부부는, 노후를 위해 편의점 창업을 결심했습니다.",
-              "subtitle": "30년간 운영하던 인쇄소를 접고 편의점 창업을 결심한 60대 부부.",
-              "pause": 0.45
+              "text": "새벽 5시 30분, 아파트 단지가 아직 깊은 잠에 빠져 있을 시간입니다.",
+              "pause": 0.55
             },
             {
               "speaker": "woman",
-              "text": "“치킨집보단 덜 힘들다잖아요. 둘이 교대하면 할 만할 거예요.”",
-              "instruct": "기대와 설렘이 담긴 밝고 따뜻한 목소리로, 50대 아내가 남편을 다독이며 희망차게 말하듯 읽어주세요.",
-              "pause": 0.55
+              "text": "“치킨집이나 호프집은 밤늦게까지 너무 힘들잖아요. 빵집은 깔끔하고 대기업 브랜드라 손님도 알아서 오잖아요.”",
+              "speed": 1.13,
+              "pitch_semitones": 0.4,
+              "pause": 0.6
+            },
+            {
+              "speaker": "man",
+              "text": "“여보… 이번 달도 5,800만 원이나 팔았는데, 왜 통장 잔고는 오히려 줄어드는 걸까?”",
+              "speed": 0.96,
+              "pitch_semitones": -0.8,
+              "pause": 0.7
             }
           ]
         }
@@ -159,31 +207,32 @@ description: >-
     {
       "id": "ch1",
       "chapter_label": "1장",
-      "chapter_title": "첫 달의 매출표와 사라진 순수익",
+      "chapter_title": "월매출 5,800만 원, 그런데 통장엔 왜 380만 원뿐일까?",
       "show_card": true,
       "card_duration": 2.6,
       "scenes": [
         {
           "id": "s02",
-          "image": "c:\\Git\\AutoYoutube\\assets\\job_convenience\\scene_02.png",
-          "motion": "pan_right",
+          "image": "../build/AutoYoutube/직업/franchise_bakery/work/images/scene_11.png",
+          "motion": "zoom_out",
           "calc_overlay": {
-            "title": "월매출 4,500만 원 손익 계산서",
-            "subtitle": "편의점 1년 차 평균 기준",
+            "title": "월매출 5,800만 원 실제 손익계산서",
+            "subtitle": "대형 베이커리 가맹점 평균 구조 시뮬레이션",
             "position": "right",
             "rows": [
-              {"label": "월 매출액", "value": "4,500만 원", "type": "base"},
-              {"label": "상품 원가 (70%)", "value": "- 3,150만 원", "type": "minus"},
-              {"label": "본사 수수료·배분", "value": "- 470만 원", "type": "minus"},
-              {"label": "알바 인건비·임대료·전기세", "value": "- 650만 원", "type": "minus"},
-              {"label": "점주 예상 순수익", "value": "약 230만 원", "type": "total", "note": "세금·대출 이자 제외"}
+              {"label": "월 총매출액", "value": "5,800만 원", "type": "base"},
+              {"label": "본사 원부자재·포장재 (56%)", "value": "- 3,248만 원", "type": "minus"},
+              {"label": "인건비 (제빵기사+홀 알바)", "value": "- 1,050만 원", "type": "minus"},
+              {"label": "임대료·관리비·전기세", "value": "- 630만 원", "type": "minus"},
+              {"label": "카드·쿠폰·할인분담·폐기", "value": "- 492만 원", "type": "minus"},
+              {"label": "세전 예상 순수익", "value": "약 380만 원", "type": "total", "note": "대출 원리금·부부 인건비·소득세 제외"}
             ]
           },
           "lines": [
             {
               "speaker": "narrator",
-              "text": "개점 첫 달 매출은 4,500만 원. 하지만 정산서를 열어본 부부의 표정은 굳어졌습니다.",
-              "pause": 0.5
+              "text": "그렇다면 월매출 5,800만 원에서 실제로 남는 돈은 얼마인지, 항목별로 냉정하게 계산해 보겠습니다.",
+              "pause": 0.55
             }
           ]
         }
@@ -194,22 +243,31 @@ description: >-
 ```
 
 - **지원 TTS 엔진 (`tts_engine`)**:
-  - `"qwen3_tts"` (**기본 무료 로컬 GPU 성우급**): GTX 1070 등 CUDA GPU에서 `Qwen3-TTS-12Hz-1.7B-CustomVoice`로 **내레이션·남자 대사·여자 대사 전체를 통일 생성**합니다. 피치 변조(`asetrate`)와 강제 배속(`atempo`)을 완전히 제거하고(`speed: 1.0`, `pitch_semitones: 0.0`) 자연어 연기 지시(`instruct`)만으로 성우 톤과 보통 읽기 속도를 구현합니다. API 비용 0원!
-  - `"supertonic"` (경량 CPU 로컬 백업): GPU가 없을 때 사용.
+  - `"supertonic"` (**기본 권장 — 로컬 CPU/macOS 무료 성우·감정 TTS**): `M5`(성우 내레이션), `M2`(남자 대사), `F1`(여자 대사)로 API 비용 0원에 로컬 실행되며, 대사별 `speed`·`pitch_semitones`·`pause`로 풍부한 감정 연기를 구현합니다.
+  - `"qwen3_tts"` (NVIDIA CUDA GPU 보유 시 선택): `Qwen3-TTS-12Hz-1.7B-CustomVoice` + 자연어 `instruct` 연기 지시.
+  - `"edge_tts"` (네트워크 연결 고속 대안): Microsoft Edge 신경망 한국어 음성(`ko-KR-HyunsuMultilingualNeural`, `ko-KR-InJoonNeural`, `ko-KR-SunHiNeural`).
   - `"gemini"` / `"elevenlabs"` (클라우드 API 선택 지원).
-- **GPU 하드웨어 인코딩 (`h264_nvenc`)**: NVIDIA GPU가 있으면 자동으로 `h264_nvenc`로 인코딩해 렌더링 속도를 4~5배 단축합니다.
-- **자막·음성 100% 일치 (`exact_subtitle_sync: true`)**: 각 라인의 `"text"`(또는 `"tts"`)가 음성과 화면 하단 자막에 글자 하나 틀림없이 동일하게 출력됩니다.
+- **10분 초과 자동 강제 검증 (`min_duration_sec`)**: 기본값 `601.0`초(10분 01초)이며, TTS 생성 직후와 최종 렌더링 완료 후 전체 러닝타임이 600초 이하이면 오류로 자동 중단합니다. 라인별 TTS 해시 캐시(`.wav` + `.sig`)를 지원해 대본 보강 후 빠르게 재실행할 수 있습니다.
+- **하드웨어 인코딩 자동 감지**: NVIDIA GPU(`h264_nvenc`), macOS(`h264_videotoolbox`), 그 외 CPU(`libx264`)를 자동 선택합니다.
+- **자막·음성 100% 일치 (`exact_subtitle_sync: true`)**: 각 라인의 `"text"`가 음성과 화면 하단 자막에 글자 하나 틀림없이 동일하게 출력됩니다.
 - **부드러운 모션 (`motion`)**: OpenCV `warpAffine` 기반 **서브픽셀(부동소수점) 보간 + 코사인 이징**으로 픽셀 튐 없는 시네마틱 줌인/줌아웃/팬을 렌더링합니다. 지원 값: `"zoom_in"`, `"zoom_out"`, `"pan_left"`, `"pan_right"`, `"static"` (미지정 시 자동 순환).
 - 실행 명령:
-```powershell
-python .agents/skills/직업/scripts/make_job_story.py --config job_<topic>_config.json
-```
-- 썸네일만 빠르게 단독 생성·수정할 때:
-```powershell
-python .agents/skills/직업/scripts/make_job_story.py --config job_<topic>_config.json --thumbnail-only
+```bash
+# 전체 렌더링 (10분 초과 자동 검증 포함)
+python3 ./직업/scripts/make_job_story.py --config ../build/AutoYoutube/직업/<작업명>/config.json
+
+# TTS 생성 및 10분 초과 여부만 먼저 빠르게 검증
+python3 ./직업/scripts/make_job_story.py --config ../build/AutoYoutube/직업/<작업명>/config.json --tts-only
+
+# 썸네일만 빠르게 단독 생성·수정
+python3 ./직업/scripts/make_job_story.py --config ../build/AutoYoutube/직업/<작업명>/config.json --thumbnail-only
+
+# TTS 캐시 무시하고 음성 전체 재생성
+python3 ./직업/scripts/make_job_story.py --config ../build/AutoYoutube/직업/<작업명>/config.json --force-tts
 ```
 
 ### 5단계: 결과 검증 및 업로드 패키지 제공
-1. `ffprobe`로 출력 영상이 `1920x1080`, `30fps`, `h264 + aac` 규격인지, 총 러닝타임이 **기본 10분 이상(600초 이상)** 목표 분량에 맞는지 확인합니다.
-2. 스크립트가 자동 생성한 `<work_dir>/preview_strip.jpg`와 `<output_video>_thumbnail.jpg`를 `read_file`로 열어 한글 폰트 깨짐, 자막 가독성, 금액 계산 오버레이(`calc_overlay`)와 자막의 겹침 여부, 썸네일 텍스트 겹침, 일러스트 잘림 여부를 시각 검증합니다.
-3. 완성된 **MP4 영상**, **16:9 썸네일(`_thumbnail.jpg`)**, **유튜브 CC 자막 파일(`.srt`)**, 그리고 **자동 생성된 챕터 타임라인·출처/면책 문구(`_youtube_meta.txt`)** 링크를 사용자에게 제공합니다.
+1. `ffprobe`로 출력 영상이 `1920x1080`, `30fps`, `h264 + aac` 규격인지, 총 러닝타임이 **반드시 10분 초과(600초 초과, 예: 10분 30초~15분)** 인지 확인합니다.
+2. 스크립트가 자동 생성한 `<work_dir>/preview_strip.jpg`와 `<output_video>_thumbnail.jpg`를 `read_file`로 열어 한글 폰트 깨짐, 자막 가독성, 금액 계산 오버레이(`calc_overlay`)와 자막의 겹침 여부, **썸네일이 법적 분쟁 없는 실제 매장 실사 사진(실존 브랜드명·로고 0건, CG 제거 완료, 필요 시 CC 출처 기록)이며 `<직업>을 얼마 써서 1년 동안 운영해 봤더니…` 형태의 궁금증 유발 문구가 겹침 없이 선명하게 배치되었는지** 시각 검증합니다.
+3. 완성된 **MP4 영상**, **16:9 썸네일(`_thumbnail.jpg`)**, **유튜브 CC 자막 파일(`.srt`)**, 그리고 **유튜브 설명란 자동 포맷(`_youtube_meta.txt` / `_youtube_description.txt`: 도입 훅 + `📌 타임라인` + `📚 참고 자료` + `※ 면책 문구`)** 링크를 사용자에게 제공합니다.
+   - 이미 업로드된 YouTube 영상에 설명란·태그·썸네일을 바로 반영할 때는 `YoutubeUpload` 스킬의 `update_youtube.py --video-id <ID> --description-file <..._youtube_description.txt>`를 사용합니다.

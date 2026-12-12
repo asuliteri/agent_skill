@@ -1,23 +1,88 @@
 import argparse
 import asyncio
 import base64
+import hashlib
 import json
 import math
 import os
+import platform
 import subprocess
 import sys
+import time
 import urllib.request
 import wave
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-FONT_BOLD = r"C:\Windows\Fonts\malgunbd.ttf"
-FONT_REG = r"C:\Windows\Fonts\malgun.ttf"
-
 W, H = 1920, 1080
 FPS = 30
 SR = 44100
+DEFAULT_MIN_DURATION_SEC = 601.0  # Strictly over 10 minutes (600s)
+
+
+def resolve_korean_fonts():
+    """Auto-detect Korean Bold/Regular font files (and TTC indices) + ASS font family across macOS/Windows/Linux."""
+    sys_name = platform.system()
+    if sys_name == "Windows":
+        bold_p = r"C:\Windows\Fonts\malgunbd.ttf"
+        reg_p = r"C:\Windows\Fonts\malgun.ttf"
+        if os.path.exists(bold_p) and os.path.exists(reg_p):
+            return (bold_p, 0), (reg_p, 0), "Malgun Gothic"
+    elif sys_name == "Darwin":
+        apple_sd = "/System/Library/Fonts/AppleSDGothicNeo.ttc"
+        if os.path.exists(apple_sd):
+            # Verified macOS TTC face indices: 6=Bold, 2=Medium (0=Regular)
+            return (apple_sd, 6), (apple_sd, 2), "Apple SD Gothic Neo"
+        apple_gothic = "/System/Library/Fonts/Supplemental/AppleGothic.ttf"
+        if os.path.exists(apple_gothic):
+            return (apple_gothic, 0), (apple_gothic, 0), "AppleGothic"
+
+    # Generic fallback search (Linux / custom installs)
+    candidates = [
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 0, "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0, "Noto Sans CJK KR"),
+        ("/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf", 0, "/usr/share/fonts/truetype/nanum/NanumGothic.ttf", 0, "NanumGothic"),
+        ("/Library/Fonts/NanumGothicBold.ttf", 0, "/Library/Fonts/NanumGothic.ttf", 0, "NanumGothic"),
+    ]
+    for bp, bi, rp, ri, fam in candidates:
+        if os.path.exists(bp) and os.path.exists(rp):
+            return (bp, bi), (rp, ri), fam
+    raise FileNotFoundError("Could not locate a Korean TrueType/OpenType font on this system.")
+
+
+FONT_BOLD_SPEC, FONT_REG_SPEC, ASS_FONT_NAME = resolve_korean_fonts()
+FONT_BOLD = FONT_BOLD_SPEC[0]
+FONT_REG = FONT_REG_SPEC[0]
+
+
+def load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
+    path, idx = FONT_BOLD_SPEC if bold else FONT_REG_SPEC
+    try:
+        return ImageFont.truetype(path, size, index=idx)
+    except Exception:
+        return ImageFont.truetype(path, size)
+
+
+def tts_cache_hit(out_wav: str, signature: dict, force: bool = False) -> bool:
+    """Return True if out_wav exists, is non-empty, and matches the cached signature hash."""
+    if force or not os.path.exists(out_wav) or os.path.getsize(out_wav) < 1024:
+        return False
+    meta_p = f"{out_wav}.sig"
+    if not os.path.exists(meta_p):
+        return False
+    sig_hash = hashlib.sha256(json.dumps(signature, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    try:
+        with open(meta_p, "r", encoding="utf-8") as f:
+            return f.read().strip() == sig_hash
+    except Exception:
+        return False
+
+
+def write_tts_cache_sig(out_wav: str, signature: dict):
+    meta_p = f"{out_wav}.sig"
+    sig_hash = hashlib.sha256(json.dumps(signature, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    with open(meta_p, "w", encoding="utf-8") as f:
+        f.write(sig_hash)
 
 
 def get_duration(path: str) -> float:
@@ -86,7 +151,7 @@ def fmt_yt_time(sec: float) -> str:
     s = total_s % 60
     if h > 0:
         return f"{h}:{m:02d}:{s:02d}"
-    return f"{m:02d}:{s:02d}"
+    return f"{m}:{s:02d}"
 
 
 def escape_ass_text(text: str) -> str:
@@ -112,11 +177,22 @@ def wrap_subtitle_korean(text: str, max_chars: int = 34) -> str:
 
 
 def detect_video_encoder() -> list:
-    """Use NVIDIA NVENC hardware encoding when available for 4-5x faster 1080p rendering."""
+    """Use hardware encoding (NVENC on NVIDIA, VideoToolbox on macOS) when verified working, else libx264."""
     try:
         out = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"], text=True, stderr=subprocess.DEVNULL)
         if "h264_nvenc" in out:
             return ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20", "-rc", "vbr"]
+        if platform.system() == "Darwin" and "h264_videotoolbox" in out:
+            # Verify VideoToolbox actually works on this Mac
+            test = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:d=0.1",
+                    "-c:v", "h264_videotoolbox", "-b:v", "4000k", "-f", "null", "-",
+                ],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            if test.returncode == 0:
+                return ["-c:v", "h264_videotoolbox", "-b:v", "6500k", "-maxrate", "9000k", "-bufsize", "12000k"]
     except Exception:
         pass
     return ["-c:v", "libx264", "-preset", "fast", "-crf", "18"]
@@ -165,23 +241,23 @@ def postprocess_voice_wav(in_path: str, out_wav: str, pitch_semitones: float = 0
     )
 
 
-def synthesize_all_tts_supertonic(cfg: dict, audio_dir: str):
-    """Synthesize natural Korean speech locally using Supertone Supertonic (ONNX CPU)."""
+def synthesize_all_tts_supertonic(cfg: dict, audio_dir: str, force_tts: bool = False):
+    """Synthesize natural Korean speech locally using Supertone Supertonic (ONNX CPU), with per-line caching."""
     from supertonic import TTS
 
     print("Initializing Supertone Supertonic TTS engine...")
     tts = TTS(auto_download=True)
     style_cache = {}
 
-    # Default presets: soft-spoken voice-actor narrator + existing natural 50s-60s man/woman dialogue
+    # Default presets: calm voice-actor narrator + expressive 50s-60s man/woman dialogue
     default_presets = {
-        "narrator": {"voice": "M5", "speed": 1.10, "pitch_semitones": -0.4, "total_steps": 10},
-        "man": {"voice": "M2", "speed": 1.16, "pitch_semitones": -0.3, "total_steps": 10},
-        "woman": {"voice": "F1", "speed": 1.16, "pitch_semitones": -0.3, "total_steps": 10},
+        "narrator": {"voice": "M5", "speed": 1.05, "pitch_semitones": -0.4, "total_steps": 10},
+        "man": {"voice": "M2", "speed": 1.08, "pitch_semitones": -0.3, "total_steps": 10},
+        "woman": {"voice": "F1", "speed": 1.08, "pitch_semitones": -0.2, "total_steps": 10},
     }
     user_presets = cfg.get("speaker_voices", {})
     default_voice = cfg.get("voice", "M5")
-    default_speed = float(cfg.get("speed", 1.10))
+    default_speed = float(cfg.get("speed", 1.05))
     default_steps = int(cfg.get("total_steps", 10))
     default_pitch = float(cfg.get("pitch_semitones", -0.4))
 
@@ -204,6 +280,20 @@ def synthesize_all_tts_supertonic(cfg: dict, audio_dir: str):
                 pitch_st = float(ln.get("pitch_semitones", usr_p.get("pitch_semitones", base_p.get("pitch_semitones", default_pitch))))
                 text = ln.get("text", ln.get("tts", "")).strip()
 
+                sig = {
+                    "engine": "supertonic",
+                    "voice": voice_name,
+                    "speed": speed,
+                    "steps": steps,
+                    "pitch_st": pitch_st,
+                    "text": text,
+                }
+                if tts_cache_hit(out_wav, sig, force=force_tts):
+                    dur = get_duration(out_wav)
+                    tts_results[key] = {"wav": out_wav, "duration": dur}
+                    print(f"Supertonic [cache] {key} ({speaker}/{voice_name}, spd={speed:.2f}, st={pitch_st:+.1f}): {dur:.2f}s | {text[:40]}")
+                    continue
+
                 if voice_name not in style_cache:
                     style_cache[voice_name] = tts.get_voice_style(voice_name=voice_name)
 
@@ -216,45 +306,75 @@ def synthesize_all_tts_supertonic(cfg: dict, audio_dir: str):
                 )
                 save_wav(raw_wav, wav, getattr(tts, "sample_rate", SR))
                 postprocess_voice_wav(raw_wav, out_wav, pitch_semitones=pitch_st, warm_eq=True)
+                write_tts_cache_sig(out_wav, sig)
 
                 dur = get_duration(out_wav)
                 tts_results[key] = {"wav": out_wav, "duration": dur}
-                print(f"Supertonic {key} ({speaker}/{voice_name}, st={pitch_st:+.1f}): {dur:.2f}s | {text[:42]}")
+                print(f"Supertonic {key} ({speaker}/{voice_name}, spd={speed:.2f}, st={pitch_st:+.1f}): {dur:.2f}s | {text[:40]}")
     return tts_results
 
 
-async def synthesize_all_tts_edge(cfg: dict, audio_dir: str):
+async def synthesize_all_tts_edge(cfg: dict, audio_dir: str, force_tts: bool = False):
     import edge_tts
 
+    default_presets = {
+        "narrator": {"voice": "ko-KR-HyunsuMultilingualNeural", "rate": "-2%", "pitch": "-2Hz", "pitch_semitones": 0.0},
+        "man": {"voice": "ko-KR-InJoonNeural", "rate": "-1%", "pitch": "-3Hz", "pitch_semitones": 0.0},
+        "woman": {"voice": "ko-KR-SunHiNeural", "rate": "-1%", "pitch": "-2Hz", "pitch_semitones": 0.0},
+    }
     default_voice = cfg.get("voice", "ko-KR-HyunsuMultilingualNeural")
-    default_rate = cfg.get("rate", "-3%")
-    default_pitch = cfg.get("pitch", "-4Hz")
+    default_rate = cfg.get("rate", "-2%")
+    default_pitch = cfg.get("pitch", "-2Hz")
     speaker_voices = cfg.get("speaker_voices", {})
 
-    tts_results = {}
+    jobs = []
     for ch_idx, ch in enumerate(cfg["chapters"]):
         for sc_idx, sc in enumerate(ch["scenes"]):
             sc_id = sc.get("id", f"c{ch_idx}_s{sc_idx}")
             for ln_idx, ln in enumerate(sc["lines"]):
                 key = f"{ch_idx:02d}_{sc_id}_{ln_idx:02d}"
-                wav_path = os.path.join(audio_dir, f"{key}.wav")
-                raw_mp3 = os.path.join(audio_dir, f"{key}_raw.mp3")
-
                 speaker = ln.get("speaker", "narrator")
+                base_p = default_presets.get(speaker, {})
                 sp_cfg = speaker_voices.get(speaker, {})
-                voice = ln.get("voice", sp_cfg.get("voice", default_voice))
-                rate = ln.get("rate", sp_cfg.get("rate", default_rate))
-                pitch = ln.get("pitch", sp_cfg.get("pitch", default_pitch))
-                pitch_st = float(ln.get("pitch_semitones", sp_cfg.get("pitch_semitones", 0.0)))
+                voice = ln.get("voice", sp_cfg.get("voice", base_p.get("voice", default_voice)))
+                rate = ln.get("rate", sp_cfg.get("rate", base_p.get("rate", default_rate)))
+                pitch = ln.get("pitch", sp_cfg.get("pitch", base_p.get("pitch", default_pitch)))
+                pitch_st = float(ln.get("pitch_semitones", sp_cfg.get("pitch_semitones", base_p.get("pitch_semitones", 0.0))))
                 text = ln.get("text", ln.get("tts", "")).strip()
+                jobs.append((key, speaker, voice, rate, pitch, pitch_st, text))
 
-                communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
-                await communicate.save(raw_mp3)
-                postprocess_voice_wav(raw_mp3, wav_path, pitch_semitones=pitch_st, warm_eq=True)
+    sem = asyncio.Semaphore(3)
+    tts_results = {}
 
-                dur = get_duration(wav_path)
-                tts_results[key] = {"wav": wav_path, "duration": dur}
-                print(f"EdgeTTS {key} ({speaker}/{voice}): {dur:.2f}s | {text[:42]}")
+    async def run_one(job):
+        key, speaker, voice, rate, pitch, pitch_st, text = job
+        wav_path = os.path.join(audio_dir, f"{key}.wav")
+        raw_mp3 = os.path.join(audio_dir, f"{key}_raw.mp3")
+        sig = {"engine": "edge_tts", "voice": voice, "rate": rate, "pitch": pitch, "pitch_st": pitch_st, "text": text}
+        if tts_cache_hit(wav_path, sig, force=force_tts):
+            dur = get_duration(wav_path)
+            tts_results[key] = {"wav": wav_path, "duration": dur}
+            print(f"EdgeTTS [cache] {key} ({speaker}/{voice}): {dur:.2f}s | {text[:42]}")
+            return
+
+        async with sem:
+            last_err = None
+            for attempt in range(1, 5):
+                try:
+                    communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
+                    await communicate.save(raw_mp3)
+                    postprocess_voice_wav(raw_mp3, wav_path, pitch_semitones=pitch_st, warm_eq=True)
+                    write_tts_cache_sig(wav_path, sig)
+                    dur = get_duration(wav_path)
+                    tts_results[key] = {"wav": wav_path, "duration": dur}
+                    print(f"EdgeTTS {key} ({speaker}/{voice}): {dur:.2f}s | {text[:42]}")
+                    return
+                except Exception as e:
+                    last_err = e
+                    await asyncio.sleep(1.5 * attempt)
+            raise RuntimeError(f"EdgeTTS failed for {key} after retries: {last_err}")
+
+    await asyncio.gather(*(run_one(j) for j in jobs))
     return tts_results
 
 
@@ -525,18 +645,18 @@ def synthesize_all_tts_qwen3(cfg: dict, audio_dir: str):
     return tts_results
 
 
-def synthesize_all_tts(cfg: dict, audio_dir: str):
-    engine = cfg.get("tts_engine", "qwen3_tts").lower()
+def synthesize_all_tts(cfg: dict, audio_dir: str, force_tts: bool = False):
+    engine = cfg.get("tts_engine", "supertonic").lower()
     if engine in ("qwen3_tts", "qwen3", "qwen"):
         return synthesize_all_tts_qwen3(cfg, audio_dir)
     elif engine == "supertonic":
-        return synthesize_all_tts_supertonic(cfg, audio_dir)
+        return synthesize_all_tts_supertonic(cfg, audio_dir, force_tts=force_tts)
     elif engine == "gemini":
         return synthesize_all_tts_gemini(cfg, audio_dir)
     elif engine == "elevenlabs":
         return synthesize_all_tts_elevenlabs(cfg, audio_dir)
     elif engine in ("edge", "edge_tts", "edge-tts"):
-        return asyncio.run(synthesize_all_tts_edge(cfg, audio_dir))
+        return asyncio.run(synthesize_all_tts_edge(cfg, audio_dir, force_tts=force_tts))
     else:
         raise ValueError(f"Unsupported tts_engine: {engine}")
 
@@ -644,9 +764,9 @@ def render_chapter_card_image(chapter_label: str, chapter_title: str, bg_img_pat
     canvas = Image.alpha_composite(canvas, overlay)
     draw = ImageDraw.Draw(canvas)
 
-    f_label = ImageFont.truetype(FONT_BOLD, 44)
+    f_label = load_font(44, bold=True)
     title_size = 76 if len(chapter_title) <= 18 else (64 if len(chapter_title) <= 24 else 54)
-    f_title = ImageFont.truetype(FONT_BOLD, title_size)
+    f_title = load_font(title_size, bold=True)
 
     if chapter_label:
         draw_centered_text(draw, chapter_label, 385, f_label, fill=(255, 214, 112, 255))
@@ -698,7 +818,7 @@ def render_thumbnail(cfg: dict, out_path: str):
     cur_y = 140
 
     if badge:
-        f_badge = ImageFont.truetype(FONT_BOLD, 44)
+        f_badge = load_font(44, bold=True)
         bb = draw.textbbox((0, 0), badge, font=f_badge)
         bw, bh = bb[2] - bb[0], bb[3] - bb[1]
         draw.rounded_rectangle(
@@ -710,7 +830,7 @@ def render_thumbnail(cfg: dict, out_path: str):
 
     if headline_top:
         s1 = 112 if len(headline_top) <= 11 else (96 if len(headline_top) <= 15 else 80)
-        f_h1 = ImageFont.truetype(FONT_BOLD, s1)
+        f_h1 = load_font(s1, bold=True)
         draw.text(
             (pad_x, cur_y), headline_top, font=f_h1,
             fill=(255, 232, 85, 255), stroke_width=8, stroke_fill=(10, 12, 18, 255),
@@ -720,7 +840,7 @@ def render_thumbnail(cfg: dict, out_path: str):
 
     if headline_bottom:
         s2 = 104 if len(headline_bottom) <= 12 else (88 if len(headline_bottom) <= 16 else 74)
-        f_h2 = ImageFont.truetype(FONT_BOLD, s2)
+        f_h2 = load_font(s2, bold=True)
         draw.text(
             (pad_x, cur_y), headline_bottom, font=f_h2,
             fill=(255, 255, 255, 255), stroke_width=8, stroke_fill=(10, 12, 18, 255),
@@ -729,7 +849,7 @@ def render_thumbnail(cfg: dict, out_path: str):
         cur_y += (bb2[3] - bb2[1]) + 42
 
     if sub_text:
-        f_sub = ImageFont.truetype(FONT_BOLD, 48)
+        f_sub = load_font(48, bold=True)
         bb3 = draw.textbbox((0, 0), sub_text, font=f_sub)
         sw, sh = bb3[2] - bb3[0], bb3[3] - bb3[1]
         draw.rounded_rectangle(
@@ -794,20 +914,20 @@ def render_calc_overlay_layers(calc_cfg: dict):
     # Top accent bar
     draw.rounded_rectangle([28, 24, 38, 86], radius=4, fill=(245, 202, 92, 255))
 
-    f_title = ImageFont.truetype(FONT_BOLD, 40 if len(title) <= 18 else 34)
+    f_title = load_font(40 if len(title) <= 18 else 34, bold=True)
     draw.text((54, 22), title, font=f_title, fill=(255, 255, 255, 255))
     if subtitle:
-        f_sub = ImageFont.truetype(FONT_REG, 24)
+        f_sub = load_font(24, bold=False)
         draw.text((54, 72), subtitle, font=f_sub, fill=(186, 198, 218, 240))
     draw.line([(28, header_h - 8), (pw - 28, header_h - 8)], fill=(255, 255, 255, 45), width=2)
 
     # Pre-render each row as its own RGBA overlay image of size (pw, ph)
     row_layers = []
-    f_label = ImageFont.truetype(FONT_REG, 30)
-    f_label_bold = ImageFont.truetype(FONT_BOLD, 34)
-    f_val = ImageFont.truetype(FONT_BOLD, 34)
-    f_val_total = ImageFont.truetype(FONT_BOLD, 42)
-    f_note = ImageFont.truetype(FONT_REG, 22)
+    f_label = load_font(30, bold=False)
+    f_label_bold = load_font(34, bold=True)
+    f_val = load_font(34, bold=True)
+    f_val_total = load_font(42, bold=True)
+    f_note = load_font(22, bold=False)
 
     cur_y = header_h + 10
     for idx, r in enumerate(rows):
@@ -1014,9 +1134,9 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Narrator,Malgun Gothic,54,&H00FFFFFF,&H000000FF,&H00121212,&H96000000,-1,0,0,0,100,100,0,0,1,3.5,1.8,2,110,110,56,1
-Style: Dialogue,Malgun Gothic,54,&H00C8F4FF,&H000000FF,&H00121212,&H96000000,-1,0,0,0,100,100,0,0,1,3.5,1.8,2,110,110,56,1
-Style: Watermark,Malgun Gothic,30,&H66FFFFFF,&H000000FF,&H66000000,&H00000000,-1,0,0,0,100,100,0,0,1,1.5,0,9,40,48,36,1
+Style: Narrator,{ASS_FONT_NAME},54,&H00FFFFFF,&H000000FF,&H00121212,&H96000000,-1,0,0,0,100,100,0,0,1,3.5,1.8,2,110,110,56,1
+Style: Dialogue,{ASS_FONT_NAME},54,&H00C8F4FF,&H000000FF,&H00121212,&H96000000,-1,0,0,0,100,100,0,0,1,3.5,1.8,2,110,110,56,1
+Style: Watermark,{ASS_FONT_NAME},30,&H66FFFFFF,&H000000FF,&H66000000,&H00000000,-1,0,0,0,100,100,0,0,1,1.5,0,9,40,48,36,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1074,38 +1194,63 @@ def build_preview_strip(video_path: str, timestamps: list, out_path: str):
 
 
 def write_youtube_metadata(cfg: dict, chapter_times: list, out_path: str):
-    lines = []
-    lines.append(f"제목: {cfg.get('title', '')}")
-    lines.append("")
-    lines.append("[타임라인 / 챕터]")
+    desc_lines = []
+    intro = cfg.get("description_intro", "").strip()
+    if intro:
+        desc_lines.append(intro)
+        desc_lines.append("")
+
+    desc_lines.append("📌 타임라인")
     for ts, label, title in chapter_times:
         head = f"{label} {title}".strip() if label else title
-        lines.append(f"{fmt_yt_time(ts)} {head}")
-    lines.append("")
+        desc_lines.append(f"{fmt_yt_time(ts)} {head}")
+    desc_lines.append("")
+
     sources = cfg.get("sources", [])
     if sources:
-        lines.append("[참고 자료 및 출처]")
+        desc_lines.append("📚 참고 자료")
         for src in sources:
-            lines.append(f"- {src}")
-        lines.append("")
+            desc_lines.append(f"- {src}")
+        desc_lines.append("")
+
     disclaimer = cfg.get(
         "disclaimer",
-        "※ 본 영상은 실제 공개 통계·법령·사례를 바탕으로 가상의 인물을 설정해 재구성한 스토리텔링 다큐멘터리입니다.",
+        "※ 본 영상은 공개 통계·법령·사례를 바탕으로 가상의 인물을 설정해 재구성한 스토리텔링 다큐멘터리입니다. 특정 실존 브랜드·매장과는 무관하며, 실제 수익은 상권·임대 조건·운영 방식에 따라 크게 달라질 수 있습니다.",
     )
-    lines.append(disclaimer)
+    desc_lines.append(disclaimer)
+    desc_text = "\n".join(desc_lines).strip() + "\n"
+
+    # Full metadata file (with title header)
+    full_lines = [f"제목: {cfg.get('title', '')}", "", desc_text]
     with open(out_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+        f.write("\n".join(full_lines))
     print(f"Saved YouTube metadata: {out_path}")
+
+    # Pure description file (ready for YoutubeUpload --description-file)
+    desc_path = out_path.replace("_youtube_meta.txt", "_youtube_description.txt")
+    if desc_path != out_path:
+        with open(desc_path, "w", encoding="utf-8") as f:
+            f.write(desc_text)
+        print(f"Saved YouTube description: {desc_path}")
 
 
 def main():
     parser = argparse.ArgumentParser(description="16:9 Documentary Storytelling Video Generator (/직업)")
     parser.add_argument("--config", required=True, help="Path to JSON config file")
     parser.add_argument("--thumbnail-only", action="store_true", help="Only generate the 16:9 thumbnail")
+    parser.add_argument("--min-duration", type=float, default=None, help="Minimum required video duration in seconds (default: config min_duration_sec or 601.0)")
+    parser.add_argument("--force-tts", action="store_true", help="Regenerate all TTS files even if cached")
+    parser.add_argument("--tts-only", action="store_true", help="Only synthesize TTS and verify planned total duration")
     args = parser.parse_args()
 
     with open(args.config, "r", encoding="utf-8") as f:
         cfg = json.load(f)
+
+    min_duration_sec = (
+        float(args.min_duration)
+        if args.min_duration is not None
+        else float(cfg.get("min_duration_sec", DEFAULT_MIN_DURATION_SEC))
+    )
 
     output_video = cfg["output_video"]
     base_no_ext = os.path.splitext(output_video)[0]
@@ -1124,8 +1269,8 @@ def main():
     if args.thumbnail_only:
         return
 
-    # 1. Generate all TTS audio clips (Supertonic natural Korean TTS by default)
-    tts_results = synthesize_all_tts(cfg, audio_dir)
+    # 1. Generate all TTS audio clips (with per-line hash caching)
+    tts_results = synthesize_all_tts(cfg, audio_dir, force_tts=args.force_tts)
 
     # 2. Compute exact timeline
     xfade_dur = float(cfg.get("xfade_duration", 0.6))
@@ -1215,6 +1360,18 @@ def main():
 
     total_duration = cur_time
     print(f"Total planned duration: {total_duration:.2f}s ({fmt_yt_time(total_duration)})")
+    if min_duration_sec > 0 and total_duration < min_duration_sec:
+        shortfall = min_duration_sec - total_duration
+        print(
+            f"ERROR: Planned duration {total_duration:.2f}s ({fmt_yt_time(total_duration)}) is below "
+            f"required minimum {min_duration_sec:.2f}s ({fmt_yt_time(min_duration_sec)}). "
+            f"Add at least +{shortfall:.1f}s of narration/scenes.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    if args.tts_only:
+        print("TTS-only duration check passed!")
+        return
 
     # 3. Mix master audio
     total_samples = int(math.ceil(total_duration * SR))
@@ -1323,7 +1480,13 @@ def main():
     write_youtube_metadata(cfg, chapter_times, output_meta)
 
     final_dur = get_duration(output_video)
-    print(f"DONE! Video: {output_video} ({final_dur:.2f}s)")
+    print(f"DONE! Video: {output_video} ({final_dur:.2f}s / {fmt_yt_time(final_dur)})")
+    if min_duration_sec > 0 and final_dur < min_duration_sec:
+        print(
+            f"ERROR: Final rendered video {final_dur:.2f}s is shorter than required {min_duration_sec:.2f}s!",
+            file=sys.stderr,
+        )
+        sys.exit(2)
 
 
 if __name__ == "__main__":
