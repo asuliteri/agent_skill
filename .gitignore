@@ -33,9 +33,23 @@
 # 스킬 디렉토리 내부의 캐시/임시/민감 파일 제외
 **/__pycache__/
 **/*.py[cod]
+**/.venv/
+**/venv/
 **/.env
 **/.env.*
 **/.DS_Store
 **/Thumbs.db
 **/*.tmp
 **/*.log
+
+# ML 모델 가중치 및 mflux 웹서버 실행 산출물 커밋 방지
+**/*.safetensors
+**/*.ckpt
+**/*.gguf
+**/*.pt
+**/*.pth
+**/*.onnx
+AutoYoutube/mflux/server/**/*.png
+AutoYoutube/mflux/server/**/*.jpg
+AutoYoutube/mflux/server/**/*.jpeg
+AutoYoutube/mflux/server/**/*.webp
